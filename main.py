@@ -13,7 +13,8 @@ from fastapi import FastAPI, HTTPException
 from openai import OpenAI
 from pydantic import BaseModel, Field, ValidationError
 
-from rag.vector_store import pinecone_health
+from rag.chunking import split_text
+from rag.vector_store import PineconeNotConfigured, pinecone_health, upsert_chunks
 
 THIS_DIR = Path(__file__).resolve().parent
 load_dotenv(THIS_DIR / ".env")
@@ -72,6 +73,62 @@ def health() -> dict[str, str]:
 def debug_pinecone() -> dict:
     """Confirm Pinecone is reachable. Reports status only, never secrets."""
     return pinecone_health()
+
+
+class IngestRequest(BaseModel):
+    text: str = ""
+    document_id: str = ""  # empty/missing -> 400 from the handler
+    source: str | None = None  # e.g. original filename
+    metadata: dict[str, str | int | float | bool] | None = None
+
+
+class IngestResponse(BaseModel):
+    document_id: str = ""  # empty/missing -> 400 from the handler
+    chunks_indexed: int
+    status: str
+
+
+@app.post("/ingest")
+def ingest(body: IngestRequest) -> IngestResponse:
+    """Chunk, embed and upsert a document into Pinecone.
+
+    Vector ids are "<document_id>#<chunk_index>", so re-ingesting a document
+    overwrites its chunks instead of duplicating them.
+
+    curl -s -X POST http://127.0.0.1:8000/ingest \
+      -H "Content-Type: application/json" \
+      -d '{"document_id": "doc-1", "source": "notes.txt", "text": "Your long text here..."}'
+    """
+    document_id = body.document_id.strip()
+    if not document_id:
+        raise HTTPException(status_code=400, detail="document_id must not be empty")
+    if not body.text.strip():
+        raise HTTPException(status_code=400, detail="text must not be empty or whitespace-only")
+
+    try:
+        pieces = split_text(body.text)
+    except ValueError as exc:  # bad CHUNK_SIZE / CHUNK_OVERLAP config
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    source = body.source or (body.metadata or {}).get("source") or "unknown"
+    extra = {k: v for k, v in (body.metadata or {}).items() if k not in ("document_id", "chunk_index", "source", "text")}
+    chunks = [
+        {
+            "id": f"{document_id}#{i}",
+            "text": piece,
+            "metadata": {**extra, "document_id": document_id, "chunk_index": i, "source": str(source)},
+        }
+        for i, piece in enumerate(pieces)
+    ]
+
+    try:
+        indexed = upsert_chunks(chunks)
+    except PineconeNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=f"Vector store not configured: {exc}")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Ingest failed ({type(exc).__name__})")
+
+    return IngestResponse(document_id=document_id, chunks_indexed=indexed, status="ok")
 
 
 def get_client() -> OpenAI:

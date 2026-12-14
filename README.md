@@ -100,12 +100,31 @@ Environment variables (set in `.env` locally; in the Render dashboard under Envi
 | `PINECONE_REGION` | no | `us-east-1` (only used by `ensure_index()`) |
 | `PINECONE_NAMESPACE` | no | default namespace |
 | `EMBEDDING_MODEL` | no | `text-embedding-3-small` (must output 1536 dims) |
+| `CHUNK_SIZE` | no | `800` (characters per chunk, used by `/ingest`) |
+| `CHUNK_OVERLAP` | no | `100` (must be smaller than `CHUNK_SIZE`) |
 
 Check connectivity (no secrets are returned):
 
 ```bash
 curl http://127.0.0.1:8000/debug/pinecone
 ```
+
+## Ingest Documents (`POST /ingest`)
+
+Chunks text with `RecursiveCharacterTextSplitter`, embeds each chunk, and upserts to Pinecone
+with metadata `document_id`, `chunk_index`, `source` (and the chunk `text`). Vector ids are
+`<document_id>#<chunk_index>`, so re-ingesting a document overwrites its chunks. If the new
+version is shorter, leftover higher-numbered chunks from the old version remain.
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/ingest \
+  -H "Content-Type: application/json" \
+  -d '{"document_id": "doc-1", "source": "notes.txt", "text": "Your long text here..."}'
+# {"document_id":"doc-1","chunks_indexed":1,"status":"ok"}
+```
+
+Empty/whitespace `text` or an empty `document_id` returns `400`. Optional `metadata` (flat
+string/number/bool values) is stored on every chunk too.
 
 ## Test With Curl
 
