@@ -13,6 +13,8 @@ from fastapi import FastAPI, HTTPException
 from openai import OpenAI
 from pydantic import BaseModel, Field, ValidationError
 
+from rag.vector_store import pinecone_health
+
 THIS_DIR = Path(__file__).resolve().parent
 load_dotenv(THIS_DIR / ".env")
 load_dotenv(THIS_DIR.parent / ".env")
@@ -64,6 +66,12 @@ class AskResponse(BaseModel):
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/debug/pinecone")
+def debug_pinecone() -> dict:
+    """Confirm Pinecone is reachable. Reports status only, never secrets."""
+    return pinecone_health()
 
 
 def get_client() -> OpenAI:

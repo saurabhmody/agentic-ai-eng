@@ -79,6 +79,34 @@ that response with Pydantic, records the failure, and retries with structured ou
 This is a small classroom-friendly example of a production habit: do not trust free-form
 LLM output at the boundary of your application.
 
+## Pinecone Vector Store
+
+The `rag/` package adds Pinecone support (not yet wired into `/ask`):
+
+- `rag/embeddings.py`: one `embed_texts()` / `embed_query()` helper, used for both ingest and
+  query so they always share the same model (`text-embedding-3-small`, 1536 dimensions).
+- `rag/vector_store.py`: `ensure_index()`, `upsert_chunks()`, `query()`, `pinecone_health()`.
+
+Create a Pinecone index with **dimension 1536** and **cosine** metric (or call `ensure_index()`).
+
+Environment variables (set in `.env` locally; in the Render dashboard under Environment):
+
+| Variable | Required | Default |
+|----------|----------|---------|
+| `OPENAI_API_KEY` | yes | |
+| `PINECONE_API_KEY` | yes | |
+| `PINECONE_INDEX_NAME` | yes | |
+| `PINECONE_CLOUD` | no | `aws` (only used by `ensure_index()`) |
+| `PINECONE_REGION` | no | `us-east-1` (only used by `ensure_index()`) |
+| `PINECONE_NAMESPACE` | no | default namespace |
+| `EMBEDDING_MODEL` | no | `text-embedding-3-small` (must output 1536 dims) |
+
+Check connectivity (no secrets are returned):
+
+```bash
+curl http://127.0.0.1:8000/debug/pinecone
+```
+
 ## Test With Curl
 
 Normal request:
@@ -133,6 +161,7 @@ ai-eng-week1/
 ├── main.py                         # Final API used by students
 ├── demo_page.py                    # Streamlit UI for the final API
 ├── smoke_test.py                   # No-token API startup check
+├── rag/                            # Pinecone + embeddings helpers
 ├── requirements.txt
 ├── .env.example
 ├── .gitignore

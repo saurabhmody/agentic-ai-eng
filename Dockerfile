@@ -13,6 +13,10 @@ EXPOSE 8000
 #   docker build -t week-1v2 .
 #   docker run --rm -p 8000:8000 -e OPENAI_API_KEY=sk-... week-1v2
 #
+#
+# Pinecone (see README): also pass -e PINECONE_API_KEY=... -e PINECONE_INDEX_NAME=...
+#   optional: PINECONE_CLOUD, PINECONE_REGION, PINECONE_NAMESPACE, EMBEDDING_MODEL
+#
 # Optional Streamlit UI on another port:
 #   docker run --rm -p 8501:8501 -e OPENAI_API_KEY=sk-... week-1v2 \
 #     streamlit run demo_page.py --server.address 0.0.0.0 --server.port 8501
