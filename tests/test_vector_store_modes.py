@@ -4,6 +4,8 @@ Run:  python -m pytest tests -q
 Real Pinecone describe_index output is simulated with the SDK's own IndexModel type.
 """
 
+import json
+
 import msgspec
 import pytest
 from pinecone.models import IndexModel
@@ -138,3 +140,69 @@ def test_two_dense_fields_needs_choice(monkeypatch):
     monkeypatch.setenv("PINECONE_VECTOR_FIELD", "b")
     vs._detect.cache_clear()
     assert vs.get_index_info()["vector_field"] == "b"
+
+
+# ---- batching (fix for 413 PAYLOAD_TOO_LARGE) ----
+
+def many(n):
+    return [{"id": f"d#{i}", "text": f"t{i}", "metadata": {"document_id": "d", "chunk_index": i, "source": "s"}}
+            for i in range(n)]
+
+
+def test_documents_upsert_is_batched(monkeypatch):
+    monkeypatch.setenv("UPSERT_BATCH_SIZE", "10")
+    pc = use(monkeypatch, {"embedding": DENSE})
+    assert vs.upsert_chunks(many(25)) == 25
+    sizes = [len(c["documents"]) for c in pc.idx.documents.upserts]
+    assert sizes == [10, 10, 5]
+    ids = [d["_id"] for c in pc.idx.documents.upserts for d in c["documents"]]
+    assert ids == [f"d#{i}" for i in range(25)]
+
+
+def test_vectors_upsert_is_batched(monkeypatch):
+    monkeypatch.setenv("UPSERT_BATCH_SIZE", "4")
+    pc = use(monkeypatch, {"_values": DENSE})
+    assert vs.upsert_chunks(many(9)) == 9
+    assert [len(c["vectors"]) for c in pc.idx.vector_upserts] == [4, 4, 1]
+
+
+def test_default_batch_size_is_conservative(monkeypatch):
+    monkeypatch.delenv("UPSERT_BATCH_SIZE", raising=False)
+    pc = use(monkeypatch, {"embedding": DENSE})
+    vs.upsert_chunks(many(60))
+    assert max(len(c["documents"]) for c in pc.idx.documents.upserts) <= 25
+
+
+def test_large_payload_split_by_size(monkeypatch):
+    monkeypatch.setenv("UPSERT_BATCH_SIZE", "1000")
+    monkeypatch.setattr(vs, "embed_texts", lambda texts: [[0.123456789012345] * 1536 for _ in texts])
+    pc = use(monkeypatch, {"embedding": DENSE})
+    vs.upsert_chunks(many(100))
+    calls = pc.idx.documents.upserts
+    assert len(calls) > 1
+    assert all(len(json.dumps(c["documents"])) <= vs.MAX_REQUEST_BYTES + 40_000 for c in calls)
+
+
+def test_embeddings_called_per_batch(monkeypatch):
+    monkeypatch.setenv("UPSERT_BATCH_SIZE", "10")
+    seen = []
+    monkeypatch.setattr(vs, "embed_texts", lambda texts: seen.append(len(texts)) or [[0.1] * 1536 for _ in texts])
+    use(monkeypatch, {"embedding": DENSE})
+    vs.upsert_chunks(many(25))
+    assert seen == [10, 10, 5]
+
+
+def test_failed_batch_reports_chunks_already_written(monkeypatch):
+    monkeypatch.setenv("UPSERT_BATCH_SIZE", "10")
+    pc = use(monkeypatch, {"embedding": DENSE})
+    real = pc.idx.documents.upsert
+
+    def flaky(**kw):
+        if len(pc.idx.documents.upserts) == 2:
+            raise RuntimeError("boom")
+        real(**kw)
+
+    monkeypatch.setattr(pc.idx.documents, "upsert", flaky)
+    with pytest.raises(vs.UpsertError) as ei:
+        vs.upsert_chunks(many(25))
+    assert ei.value.written == 20 and "20 of 25 chunks were already written" in str(ei.value)

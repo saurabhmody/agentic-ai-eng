@@ -3,6 +3,7 @@
 Required: PINECONE_API_KEY, PINECONE_INDEX_NAME
 Optional: PINECONE_CLOUD (default aws), PINECONE_REGION (default us-east-1),
           PINECONE_NAMESPACE (default empty = Pinecone's default namespace),
+          UPSERT_BATCH_SIZE (chunks per Pinecone request, default 25),
           PINECONE_API_MODE (auto | vectors | documents, default auto),
           PINECONE_VECTOR_FIELD (documents mode: name of the dense vector field;
           default = the index's only dense_vector field)
@@ -18,6 +19,7 @@ PINECONE_API_MODE=auto (default) looks at the index schema and picks for you.
 Documents mode needs the pinecone Python SDK 10 or newer.
 """
 
+import json
 import os
 from functools import lru_cache
 from typing import Any
@@ -204,50 +206,94 @@ def ensure_index() -> None:
     )
 
 
-def upsert_chunks(chunks: list[dict[str, Any]], batch_size: int = 100) -> int:
-    """Embed and upsert chunks. Each chunk: {"id": str, "text": str, "metadata": {...}?}.
+# Pinecone rejects an upsert request over 2 MB with "413 PAYLOAD_TOO_LARGE". A 1536-float
+# vector is ~30 KB as JSON, so 96 per request (the old size) is ~3 MB and fails.
+DEFAULT_UPSERT_BATCH_SIZE = 25
+MAX_REQUEST_BYTES = 1_500_000  # stay under Pinecone's 2 MB request limit
 
-    The text is stored in metadata["text"] so query() can return it.
-    """
-    info = get_index_info()
-    if info["mode"] == "documents":
-        return _upsert_documents(chunks, info, min(batch_size, 96))
-    index = get_index()
-    total = 0
-    for start in range(0, len(chunks), batch_size):
-        batch = chunks[start : start + batch_size]
-        vectors = embed_texts([c["text"] for c in batch])
-        index.upsert(
-            vectors=[
-                {
-                    "id": c["id"],
-                    "values": vec,
-                    "metadata": {**c.get("metadata", {}), "text": c["text"]},
-                }
-                for c, vec in zip(batch, vectors)
-            ],
-            namespace=get_namespace(),
+
+class UpsertError(RuntimeError):
+    """A batch failed part-way. `written` chunks were stored before the failure."""
+
+    def __init__(self, written: int, total: int, cause: Exception):
+        self.written, self.total, self.cause = written, total, cause
+        status = getattr(cause, "status_code", None) or getattr(cause, "status", None)
+        super().__init__(
+            f"batch failed after {written} of {total} chunks were already written "
+            f"(cause: {type(cause).__name__}{f' status={status}' if status else ''}: {cause})"
         )
-        total += len(batch)
-    return total
 
 
-def _upsert_documents(chunks: list[dict[str, Any]], info: dict[str, Any], batch_size: int) -> int:
-    """Documents API upsert: one document per chunk, metadata as top-level fields."""
-    index = _documents_index(info)
-    field = info["vector_field"]
+def get_upsert_batch_size() -> int:
+    """Max chunks per Pinecone request (env UPSERT_BATCH_SIZE, default 25)."""
+    try:
+        value = int(os.getenv("UPSERT_BATCH_SIZE", str(DEFAULT_UPSERT_BATCH_SIZE)))
+    except ValueError:
+        return DEFAULT_UPSERT_BATCH_SIZE
+    return value if value > 0 else DEFAULT_UPSERT_BATCH_SIZE
+
+
+def _approx_bytes(item: dict[str, Any]) -> int:
+    return len(json.dumps(item, default=str))
+
+
+def _batches(items: list[Any], max_items: int):
+    """Yield (start, batch) slices with <= max_items and roughly <= MAX_REQUEST_BYTES each."""
+    batch: list[Any] = []
+    size = 0
+    start = 0
+    for i, item in enumerate(items):
+        n = _approx_bytes(item)
+        if batch and (len(batch) >= max_items or size + n > MAX_REQUEST_BYTES):
+            yield start, batch
+            batch, size, start = [], 0, i
+        batch.append(item)
+        size += n
+    if batch:
+        yield start, batch
+
+
+def upsert_chunks(chunks: list[dict[str, Any]], batch_size: int | None = None) -> int:
+    """Embed and upsert chunks in batches. Each chunk: {"id", "text", "metadata"?}.
+
+    The text is stored in metadata["text"] so query() can return it. Batches are limited
+    by count (UPSERT_BATCH_SIZE) and by request size. If a batch fails, raises UpsertError
+    saying how many chunks were already written.
+    """
+    batch_size = batch_size or get_upsert_batch_size()
+    info = get_index_info()
+    documents_mode = info["mode"] == "documents"
+    index = _documents_index(info) if documents_mode else get_index()
+    field = info.get("vector_field")
     total = 0
+    # Embed per batch (<= batch_size inputs, far below OpenAI's 2048-input / token caps),
+    # then split by real payload size so no request goes over MAX_REQUEST_BYTES.
     for start in range(0, len(chunks), batch_size):
-        batch = chunks[start : start + batch_size]
-        vectors = embed_texts([c["text"] for c in batch])
-        documents = []
-        for c, vec in zip(batch, vectors):
-            meta = {k: v for k, v in c.get("metadata", {}).items() if v is not None}
-            # Same keys as the vectors path (document_id, chunk_index, source, text).
-            documents.append({**meta, "text": c["text"], "_id": c["id"], field: vec})
-        index.documents.upsert(namespace=_documents_namespace(), documents=documents)
-        total += len(batch)
+        group = chunks[start : start + batch_size]
+        try:
+            vectors = embed_texts([c["text"] for c in group])
+            records = [_record(c, v, documents_mode, field) for c, v in zip(group, vectors)]
+            for sub_start, sub in _batches(records, batch_size):
+                _send(index, sub, documents_mode)
+                total += len(sub)
+        except Exception as exc:
+            raise UpsertError(total, len(chunks), exc) from exc
     return total
+
+
+def _record(c: dict[str, Any], vec: list[float], documents_mode: bool, field: str | None):
+    if documents_mode:
+        meta = {k: v for k, v in c.get("metadata", {}).items() if v is not None}
+        # Same keys as the vectors path (document_id, chunk_index, source, text).
+        return {**meta, "text": c["text"], "_id": c["id"], field: vec}
+    return {"id": c["id"], "values": vec, "metadata": {**c.get("metadata", {}), "text": c["text"]}}
+
+
+def _send(index, records: list[dict[str, Any]], documents_mode: bool) -> None:
+    if documents_mode:
+        index.documents.upsert(namespace=_documents_namespace(), documents=records)
+    else:
+        index.upsert(vectors=records, namespace=get_namespace())
 
 
 def _query_documents(question: str, top_k: int, info: dict[str, Any]) -> list[dict[str, Any]]:
