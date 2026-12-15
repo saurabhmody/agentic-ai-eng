@@ -81,7 +81,7 @@ LLM output at the boundary of your application.
 
 ## Pinecone Vector Store
 
-The `rag/` package adds Pinecone support (not yet wired into `/ask`):
+The `rag/` package adds Pinecone support (now used by `/ask`, see below):
 
 - `rag/embeddings.py`: one `embed_texts()` / `embed_query()` helper, used for both ingest and
   query so they always share the same model (`text-embedding-3-small`, 1536 dimensions).
@@ -168,6 +168,36 @@ PowerShell:
 
 ```powershell
 Invoke-RestMethod "http://127.0.0.1:8000/debug/retrieve?q=What%20is%20RAG&top_k=5" | ConvertTo-Json -Depth 5
+```
+
+## RAG-Grounded `/ask`
+
+`POST /ask` now does retrieval-augmented generation by default:
+embed the question, fetch the top `RAG_TOP_K` chunks (default 5, max 20), then call the
+model with a grounding prompt (`GROUNDING_PROMPT_TEMPLATE` in `main.py`): answer only from
+the context, cite `[document_id]`, otherwise reply "I don't know based on the provided documents."
+
+The response gains a `retrieval` object (status, chunk ids with `document_id`, `chunk_index`,
+`score`, embedding tokens/cost). `tokens_used` and `cost_usd` include the question embedding.
+
+Behavior when retrieval is not available:
+
+| Situation | Result |
+| --- | --- |
+| Pinecone env vars missing | Old ungrounded answer, flagged `retrieval.status = "skipped_not_configured"` |
+| `use_rag: false` in the request | Old ungrounded answer, `skipped_disabled` |
+| Pinecone/OpenAI error while retrieving | HTTP 502 (never silently ungrounded) |
+| Search returns no chunks | Refusal returned without calling the chat model, `no_matches` |
+
+PowerShell test (after ingesting a doc, e.g. one about RAG):
+
+```powershell
+$body = @{ question = "What is RAG?" } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/ask -ContentType "application/json" -Body $body | ConvertTo-Json -Depth 6
+
+# Out of scope: should refuse
+$body = @{ question = "Who won the 1998 football World Cup?" } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/ask -ContentType "application/json" -Body $body | ConvertTo-Json -Depth 6
 ```
 
 ## Test With Curl
