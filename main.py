@@ -4,6 +4,9 @@ Run:
   uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 """
 
+import logging
+import os
+import re
 import time
 from pathlib import Path
 from typing import Literal
@@ -19,6 +22,8 @@ from rag.vector_store import PineconeNotConfigured, pinecone_health, upsert_chun
 THIS_DIR = Path(__file__).resolve().parent
 load_dotenv(THIS_DIR / ".env")
 load_dotenv(THIS_DIR.parent / ".env")
+
+logger = logging.getLogger("uvicorn.error")  # shows up in the uvicorn terminal
 
 app = FastAPI(title="Week 1 v2 /ask Demo")
 _client: OpenAI | None = None
@@ -88,6 +93,23 @@ class IngestResponse(BaseModel):
     status: str
 
 
+def describe_error(exc: Exception) -> str:
+    """Safe, informative one-liner: class, HTTP status (if any) and a scrubbed message."""
+    parts = [type(exc).__name__]
+    status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
+    if status:
+        parts.append(f"status={status}")
+    message = re.sub(r"\s+", " ", str(exc)).strip()
+    for name in ("OPENAI_API_KEY", "PINECONE_API_KEY"):  # never leak configured secrets
+        secret = os.getenv(name, "").strip()
+        if secret:
+            message = message.replace(secret, "[redacted]")
+    message = re.sub(r"(sk-|pcsk_)[A-Za-z0-9_\-]{8,}", "[redacted]", message)
+    if message:
+        parts.append(message[:500])
+    return " | ".join(parts)
+
+
 @app.post("/ingest")
 def ingest(body: IngestRequest) -> IngestResponse:
     """Chunk, embed and upsert a document into Pinecone.
@@ -126,7 +148,8 @@ def ingest(body: IngestRequest) -> IngestResponse:
     except PineconeNotConfigured as exc:
         raise HTTPException(status_code=503, detail=f"Vector store not configured: {exc}")
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Ingest failed ({type(exc).__name__})")
+        logger.exception("Ingest failed for document_id=%s", document_id)  # full traceback
+        raise HTTPException(status_code=502, detail=f"Ingest failed: {describe_error(exc)}")
 
     return IngestResponse(document_id=document_id, chunks_indexed=indexed, status="ok")
 
