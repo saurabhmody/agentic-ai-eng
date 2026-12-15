@@ -5,3 +5,4 @@ python-dotenv
 streamlit
 pinecone>=10
 langchain-text-splitters
+python-multipart
