@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from openai import OpenAI
 from pydantic import BaseModel, Field, ValidationError
 
@@ -157,24 +157,29 @@ def ingest(body: IngestRequest) -> IngestResponse:
       -H "Content-Type: application/json" \
       -d '{"document_id": "doc-1", "source": "notes.txt", "text": "Your long text here..."}'
     """
-    document_id = body.document_id.strip()
+    source = body.source or (body.metadata or {}).get("source") or "unknown"
+    extra = {k: v for k, v in (body.metadata or {}).items() if k not in ("document_id", "chunk_index", "source", "text")}
+    return ingest_text(body.document_id, body.text, str(source), extra)
+
+
+def ingest_text(document_id: str, text: str, source: str, extra: dict | None = None) -> IngestResponse:
+    """Shared path for /ingest and /ingest/file: validate, chunk, embed, upsert."""
+    document_id = document_id.strip()
     if not document_id:
         raise HTTPException(status_code=400, detail="document_id must not be empty")
-    if not body.text.strip():
+    if not text.strip():
         raise HTTPException(status_code=400, detail="text must not be empty or whitespace-only")
 
     try:
-        pieces = split_text(body.text)
+        pieces = split_text(text)
     except ValueError as exc:  # bad CHUNK_SIZE / CHUNK_OVERLAP config
         raise HTTPException(status_code=500, detail=str(exc))
 
-    source = body.source or (body.metadata or {}).get("source") or "unknown"
-    extra = {k: v for k, v in (body.metadata or {}).items() if k not in ("document_id", "chunk_index", "source", "text")}
     chunks = [
         {
             "id": f"{document_id}#{i}",
             "text": piece,
-            "metadata": {**extra, "document_id": document_id, "chunk_index": i, "source": str(source)},
+            "metadata": {**(extra or {}), "document_id": document_id, "chunk_index": i, "source": source},
         }
         for i, piece in enumerate(pieces)
     ]
@@ -188,6 +193,47 @@ def ingest(body: IngestRequest) -> IngestResponse:
         raise HTTPException(status_code=502, detail=f"Ingest failed: {describe_error(exc)}")
 
     return IngestResponse(document_id=document_id, chunks_indexed=indexed, status="ok")
+
+
+def max_upload_bytes() -> int:
+    try:
+        value = int(os.getenv("MAX_UPLOAD_BYTES", "1000000"))
+    except ValueError:
+        value = 1_000_000
+    return value if value > 0 else 1_000_000
+
+
+@app.post("/ingest/file")
+async def ingest_file(
+    file: UploadFile = File(..., description="A plain .txt file (UTF-8)"),
+    document_id: str | None = Form(None, description="Defaults to the filename without .txt"),
+    source: str | None = Form(None, description="Defaults to the filename"),
+) -> IngestResponse:
+    """Upload a plain .txt file; same chunk/embed/upsert path as /ingest.
+
+    curl.exe -s -X POST http://127.0.0.1:8000/ingest/file -F "file=@doc.txt"
+    """
+    filename = Path((file.filename or "").replace("\\", "/")).name
+    if not filename.lower().endswith(".txt"):
+        raise HTTPException(status_code=400, detail="Only .txt files are supported (filename must end with .txt)")
+
+    limit = max_upload_bytes()
+    data = await file.read(limit + 1)  # read at most one byte over the cap
+    if len(data) > limit:
+        raise HTTPException(status_code=413, detail=f"File too large: max {limit} bytes (set MAX_UPLOAD_BYTES to change)")
+    if not data.strip():
+        raise HTTPException(status_code=400, detail="File is empty")
+    if b"\x00" in data:
+        raise HTTPException(status_code=400, detail="File does not look like plain text (contains binary data)")
+    try:
+        text = data.decode("utf-8-sig")  # utf-8-sig strips a BOM if present
+    except UnicodeDecodeError:
+        raise HTTPException(status_code=400, detail="File is not valid UTF-8 text; re-save it as UTF-8 and try again")
+
+    # Swagger UI sends empty strings for untouched optional fields -> treat as missing.
+    doc_id = (document_id or "").strip() or filename[: -len(".txt")]
+    src = (source or "").strip() or filename
+    return ingest_text(doc_id, text, src)
 
 
 def get_client() -> OpenAI:

@@ -112,6 +112,7 @@ Environment variables (set in `.env` locally; in the Render dashboard under Envi
 | `PINECONE_VECTOR_FIELD` | no | only if the index has several dense vector fields: which one to use |
 | `EMBEDDING_MODEL` | no | `text-embedding-3-small` (must output 1536 dims) |
 | `CHUNK_SIZE` | no | `800` (characters per chunk, used by `/ingest`) |
+| `MAX_UPLOAD_BYTES` | no | `1000000` (max size of a file sent to `/ingest/file`) |
 | `CHUNK_OVERLAP` | no | `100` (must be smaller than `CHUNK_SIZE`) |
 
 Check connectivity (no secrets are returned):
@@ -136,6 +137,26 @@ curl -s -X POST http://127.0.0.1:8000/ingest \
 
 Empty/whitespace `text` or an empty `document_id` returns `400`. Optional `metadata` (flat
 string/number/bool values) is stored on every chunk too.
+
+## Upload a .txt File (`POST /ingest/file`)
+
+Same chunk, embed and upsert path as `/ingest`, but you upload a plain `.txt` file instead of
+pasting text. Optional form fields: `document_id` (default: filename without `.txt`) and
+`source` (default: the filename). Returns the same `{document_id, chunks_indexed, status}`.
+
+PowerShell (use `curl.exe`, because plain `curl` is an alias for something else there):
+
+```powershell
+"RAG means retrieval augmented generation." | Out-File -Encoding utf8 doc.txt
+curl.exe -s -X POST http://127.0.0.1:8000/ingest/file -F "file=@doc.txt"
+curl.exe -s -X POST http://127.0.0.1:8000/ingest/file -F "file=@doc.txt" -F "document_id=doc-1" -F "source=my notes"
+```
+
+Or open http://127.0.0.1:8000/docs, expand `POST /ingest/file`, click **Try it out**, choose a
+file, leave the optional fields blank (or fill them) and click **Execute**.
+
+Errors: `400` not a `.txt` name, empty file, binary data or not UTF-8 (a BOM is fine);
+`413` bigger than `MAX_UPLOAD_BYTES`; `503`/`502` as for `/ingest`.
 
 ## Check Retrieval (`GET /debug/retrieve`)
 
