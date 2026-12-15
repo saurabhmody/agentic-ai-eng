@@ -27,15 +27,22 @@ def _get_client() -> OpenAI:
     return _client
 
 
-def embed_texts(texts: list[str], client: OpenAI | None = None) -> list[list[float]]:
-    """Embed a batch of texts. Use this for ingest and for queries."""
+def embed_texts(
+    texts: list[str], client: OpenAI | None = None, usage: dict | None = None
+) -> list[list[float]]:
+    """Embed a batch of texts. Use this for ingest and for queries.
+
+    If you pass a dict as `usage`, the tokens OpenAI billed are added to usage["tokens"].
+    """
     if not texts:
         return []
     response = (client or _get_client()).embeddings.create(
         model=get_embedding_model(), input=texts
     )
+    if usage is not None and getattr(response, "usage", None) is not None:
+        usage["tokens"] = usage.get("tokens", 0) + response.usage.total_tokens
     return [item.embedding for item in response.data]
 
 
-def embed_query(text: str, client: OpenAI | None = None) -> list[float]:
-    return embed_texts([text], client)[0]
+def embed_query(text: str, client: OpenAI | None = None, usage: dict | None = None) -> list[float]:
+    return embed_texts([text], client, usage)[0]

@@ -81,7 +81,7 @@ LLM output at the boundary of your application.
 
 ## Pinecone Vector Store
 
-The `rag/` package adds Pinecone support (not yet wired into `/ask`):
+The `rag/` package adds Pinecone support (used by `/ask`, see below):
 
 - `rag/embeddings.py`: one `embed_texts()` / `embed_query()` helper, used for both ingest and
   query so they always share the same model (`text-embedding-3-small`, 1536 dimensions).
@@ -147,6 +147,40 @@ PowerShell:
 
 ```powershell
 Invoke-RestMethod "http://127.0.0.1:8000/debug/retrieve?q=What%20is%20RAG&top_k=5" | ConvertTo-Json -Depth 5
+```
+
+## Ask With Retrieval (RAG)
+
+`POST /ask` now answers from your ingested documents. It embeds the question, retrieves the
+top `RAG_TOP_K` chunks (default 5), sends them to the model with the grounding prompt
+(`GROUNDING_PROMPT_TEMPLATE` in `main.py`: answer only from the context, cite `[document_id]`,
+refuse if the context is not enough), and returns the usual `Answer` plus:
+
+- `grounded`: true when the answer was generated from retrieved chunks
+- `retrieval`: `status` (`ok`, `no_matches`, `not_configured`, `disabled`), `chunks` (id,
+  document_id, chunk_index, score, source) and the embedding tokens/cost for the question
+- `tokens_used` / `cost_usd` now include the question embedding
+
+Behaviour when retrieval is unavailable: Pinecone not configured -> falls back to the old
+plain model call (`grounded: false`, `retrieval.status: "not_configured"`); any other retrieval
+error -> HTTP 502; index returns nothing -> refusal without calling the chat model. Send
+`"use_retrieval": false` to skip retrieval on purpose.
+
+PowerShell test (server running, `.env` filled in):
+
+```powershell
+$base = "http://127.0.0.1:8000"
+# 1. Ingest a tiny document
+$doc = @{ document_id = "doc-1"; source = "notes.txt"; text = "Retrieval-Augmented Generation (RAG) first retrieves relevant text chunks from a vector database, then gives them to a language model so the answer is grounded in your documents. Pinecone is a managed vector database." } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "$base/ingest" -ContentType "application/json" -Body $doc
+
+# 2. In-scope question: should answer and cite [doc-1]
+$q = @{ question = "What does RAG do before generating an answer?" } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "$base/ask" -ContentType "application/json" -Body $q | ConvertTo-Json -Depth 6
+
+# 3. Out-of-scope question: should refuse ("I don't know based on the provided context.")
+$q = @{ question = "Who won the 1998 football World Cup?" } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "$base/ask" -ContentType "application/json" -Body $q | ConvertTo-Json -Depth 6
 ```
 
 ## Test With Curl

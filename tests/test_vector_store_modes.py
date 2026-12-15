@@ -79,7 +79,7 @@ def env(monkeypatch):
     monkeypatch.delenv("PINECONE_VECTOR_FIELD", raising=False)
     monkeypatch.delenv("PINECONE_NAMESPACE", raising=False)
     monkeypatch.setattr(vs, "embed_texts", lambda texts: [[0.1] * 1536 for _ in texts])
-    monkeypatch.setattr(vs, "embed_query", lambda q: [0.1] * 1536)
+    monkeypatch.setattr(vs, "embed_query", lambda q, usage=None: [0.1] * 1536)
     vs._detect.cache_clear()
 
 

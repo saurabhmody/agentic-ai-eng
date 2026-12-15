@@ -250,12 +250,14 @@ def _upsert_documents(chunks: list[dict[str, Any]], info: dict[str, Any], batch_
     return total
 
 
-def _query_documents(question: str, top_k: int, info: dict[str, Any]) -> list[dict[str, Any]]:
+def _query_documents(
+    question: str, top_k: int, info: dict[str, Any], usage: dict | None = None
+) -> list[dict[str, Any]]:
     field = info["vector_field"]
     result = _documents_index(info).documents.search(
         namespace=_documents_namespace(),
         top_k=top_k,
-        score_by=[{"type": "dense_vector", "fields": [field], "values": embed_query(question)}],
+        score_by=[{"type": "dense_vector", "fields": [field], "values": embed_query(question, usage=usage)}],
         include_fields=["*"],
     )
     matches = []
@@ -266,16 +268,17 @@ def _query_documents(question: str, top_k: int, info: dict[str, Any]) -> list[di
     return matches
 
 
-def query(question: str, top_k: int = 5) -> list[dict[str, Any]]:
+def query(question: str, top_k: int = 5, usage: dict | None = None) -> list[dict[str, Any]]:
     """Embed the question with the same helper used at ingest, then search.
 
     Returns [{"id", "score", "metadata": {...}}, ...] for both index kinds.
+    Pass a dict as `usage` to learn how many embedding tokens the question cost.
     """
     info = get_index_info()
     if info["mode"] == "documents":
-        return _query_documents(question, top_k, info)
+        return _query_documents(question, top_k, info, usage)
     result = get_index().query(
-        vector=embed_query(question),
+        vector=embed_query(question, usage=usage),
         top_k=top_k,
         include_metadata=True,
         namespace=get_namespace(),
