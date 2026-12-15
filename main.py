@@ -12,12 +12,12 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from openai import OpenAI
 from pydantic import BaseModel, Field, ValidationError
 
 from rag.chunking import split_text
-from rag.vector_store import PineconeNotConfigured, pinecone_health, upsert_chunks
+from rag.vector_store import PineconeNotConfigured, pinecone_health, query as vector_query, upsert_chunks
 
 THIS_DIR = Path(__file__).resolve().parent
 load_dotenv(THIS_DIR / ".env")
@@ -78,6 +78,42 @@ def health() -> dict[str, str]:
 def debug_pinecone() -> dict:
     """Confirm Pinecone is reachable. Reports status only, never secrets."""
     return pinecone_health()
+
+
+@app.get("/debug/retrieve")
+def debug_retrieve(q: str = "", top_k: int = Query(5, ge=1, le=20)) -> dict:
+    """Retrieval check only: embed the question, search the vector store, return the top chunks.
+
+    Never calls the chat LLM. Use it to verify retrieval before wiring generation.
+
+    curl -s "http://127.0.0.1:8000/debug/retrieve?q=What+is+RAG&top_k=5"
+    """
+    question = q.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="q must not be empty")
+    try:
+        matches = vector_query(question, top_k=top_k)
+    except PineconeNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=f"Vector store not configured: {exc}")
+    except Exception as exc:
+        logger.exception("Retrieve failed for q=%r", question[:80])
+        raise HTTPException(status_code=502, detail=f"Retrieve failed: {describe_error(exc)}")
+
+    results = []
+    for rank, m in enumerate(matches, start=1):
+        meta = m.get("metadata") or {}
+        results.append(
+            {
+                "rank": rank,
+                "score": m["score"],  # cosine similarity: higher = closer
+                "id": m["id"],
+                "document_id": meta.get("document_id"),
+                "chunk_index": meta.get("chunk_index"),
+                "source": meta.get("source"),
+                "text": meta.get("text"),
+            }
+        )
+    return {"query": question, "top_k": top_k, "count": len(results), "results": results}
 
 
 class IngestRequest(BaseModel):

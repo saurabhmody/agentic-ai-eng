@@ -137,6 +137,18 @@ curl -s -X POST http://127.0.0.1:8000/ingest \
 Empty/whitespace `text` or an empty `document_id` returns `400`. Optional `metadata` (flat
 string/number/bool values) is stored on every chunk too.
 
+## Check Retrieval (`GET /debug/retrieve`)
+
+Embeds `q`, searches the vector store and returns the top chunks (rank, cosine `score`,
+`document_id`, `chunk_index`, `source`, `text`). It never calls the chat model and does not
+touch `/ask`. Optional `top_k` (default 5, max 20). Empty `q` gives 400.
+
+PowerShell:
+
+```powershell
+Invoke-RestMethod "http://127.0.0.1:8000/debug/retrieve?q=What%20is%20RAG&top_k=5" | ConvertTo-Json -Depth 5
+```
+
 ## Test With Curl
 
 Normal request:
