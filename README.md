@@ -89,6 +89,15 @@ The `rag/` package adds Pinecone support (not yet wired into `/ask`):
 
 Create a Pinecone index with **dimension 1536** and **cosine** metric (or call `ensure_index()`).
 
+Pinecone has two kinds of index and the code supports both (needs `pinecone>=10`):
+
+- **Document-schema index** (what the newer Pinecone console creates): writes go through the
+  *documents API*. Your embedding is stored in the index's dense vector field.
+- **Classic index** (field named `_values`): the older *vectors API*.
+
+By default (`PINECONE_API_MODE=auto`) the app reads the index schema and picks the right API.
+`GET /debug/pinecone` shows which one it chose under `api_mode`.
+
 Environment variables (set in `.env` locally; in the Render dashboard under Environment):
 
 | Variable | Required | Default |
@@ -98,7 +107,9 @@ Environment variables (set in `.env` locally; in the Render dashboard under Envi
 | `PINECONE_INDEX_NAME` | yes | |
 | `PINECONE_CLOUD` | no | `aws` (only used by `ensure_index()`) |
 | `PINECONE_REGION` | no | `us-east-1` (only used by `ensure_index()`) |
-| `PINECONE_NAMESPACE` | no | default namespace |
+| `PINECONE_NAMESPACE` | no | default namespace (`__default__` when using the documents API) |
+| `PINECONE_API_MODE` | no | `auto` (or force `vectors` / `documents`) |
+| `PINECONE_VECTOR_FIELD` | no | only if the index has several dense vector fields: which one to use |
 | `EMBEDDING_MODEL` | no | `text-embedding-3-small` (must output 1536 dims) |
 | `CHUNK_SIZE` | no | `800` (characters per chunk, used by `/ingest`) |
 | `CHUNK_OVERLAP` | no | `100` (must be smaller than `CHUNK_SIZE`) |
