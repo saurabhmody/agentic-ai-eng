@@ -70,6 +70,24 @@ http://localhost:8501
 Use the page to ask a question, switch models, inspect the JSON response, and copy the
 equivalent `curl` request.
 
+## RAG UI: Ingest and Ask (`rag_ui.py`)
+
+A separate minimal Streamlit page for the RAG endpoints (`demo_page.py` stays as the
+guardrail demo). It calls `POST /ingest` and `POST /ask` and only renders the response:
+answer, cited `document_id`s, retrieved chunk ids and scores, and a distinct warning when
+the API refuses (`sources_needed` true / "I don't know based on the provided documents.").
+
+PowerShell:
+
+```powershell
+pip install -r requirements.txt
+$env:API_URL = "https://ai-eng-2n1w.onrender.com"   # optional; this is the default
+streamlit run rag_ui.py
+```
+
+The API base URL can also be changed in the sidebar. Render cold starts can take a minute
+(timeout is 180s). Tests: `python -m pytest tests/test_rag_ui.py`.
+
 ## Try the Guardrail Demo
 
 Turn on **Force a bad first response to demo validation + retry** in the Streamlit page.
