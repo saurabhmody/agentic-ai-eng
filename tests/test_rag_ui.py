@@ -119,3 +119,29 @@ def test_server_folder_files(tmp_path):
     (tmp_path / "a.txt").write_text("A")
     (tmp_path / "sub").mkdir()
     assert [n for n, _ in rag_ui.server_folder_files(str(tmp_path))] == ["a.txt", "b.txt"]
+
+
+# ---- uploader reset after ingest ----
+def test_results_persist_and_clear_button():
+    at = AppTest.from_file("../rag_ui.py", default_timeout=10)
+    at.session_state["folder_results"] = [
+        {"file": "a.txt", "document_id": "a", "chunks": 2, "status": "ok", "error": ""}]
+    at.session_state["file_result"] = "Ingested `a`: 2 chunks indexed."
+    at.run()
+    assert not at.exception
+    assert any("1 of 1 files ingested" in s.value for s in at.success)
+    clear = [b for b in at.button if b.label == "Clear results"]
+    assert clear
+    clear[0].click().run()
+    assert "folder_results" not in at.session_state and "file_result" not in at.session_state
+    assert not [b for b in at.button if b.label == "Clear results"]
+
+
+def test_reset_uploaders_bumps_generation():
+    class S(dict):
+        pass
+    fake = S()
+    with patch.object(rag_ui.st, "session_state", fake):
+        assert rag_ui.uploader_key("x") == "x_0"
+        rag_ui.reset_uploaders()
+        assert rag_ui.uploader_key("x") == "x_1"

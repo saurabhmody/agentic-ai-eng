@@ -169,6 +169,21 @@ def render_results(rows: list[dict]) -> None:
     (st.success if len(ok) == len(rows) and rows else st.warning)(summary)
 
 
+def uploader_key(name: str) -> str:
+    """Widget key that changes whenever the uploaders are reset."""
+    return f"{name}_{st.session_state.get('uploader_gen', 0)}"
+
+
+def reset_uploaders() -> None:
+    """Bump the generation so file_uploader/text_input widgets are recreated empty."""
+    st.session_state["uploader_gen"] = st.session_state.get("uploader_gen", 0) + 1
+
+
+def clear_results() -> None:
+    st.session_state.pop("file_result", None)
+    st.session_state.pop("folder_results", None)
+
+
 def ingest_section(base_url: str) -> None:
     tab_text, tab_file, tab_folder = st.tabs(["Paste text", "Upload a file", "Upload a folder"])
 
@@ -192,8 +207,8 @@ def ingest_section(base_url: str) -> None:
 
     with tab_file:
         with st.form("ingest_file_form"):
-            up = st.file_uploader("A .txt file", type=["txt"], key="single_file")
-            custom_id = st.text_input("document_id (optional)", "",
+            up = st.file_uploader("A .txt file", type=["txt"], key=uploader_key("single_file"))
+            custom_id = st.text_input("document_id (optional)", "", key=uploader_key("single_doc_id"),
                                       help="Leave blank to use the filename without its extension.")
             file_clicked = st.form_submit_button("Ingest file")
         if file_clicked:
@@ -205,7 +220,12 @@ def ingest_section(base_url: str) -> None:
                 if err:
                     st.error(err)
                 else:
-                    st.success(f"Ingested `{body.get('document_id')}`: {body.get('chunks_indexed')} chunks indexed.")
+                    st.session_state["file_result"] = (
+                        f"Ingested `{body.get('document_id')}`: {body.get('chunks_indexed')} chunks indexed.")
+                    reset_uploaders()  # fresh uploader, so the browse button is back
+                    st.rerun()
+        if "file_result" in st.session_state:
+            st.success(st.session_state["file_result"])
 
     with tab_folder:
         st.caption(
@@ -215,7 +235,7 @@ def ingest_section(base_url: str) -> None:
         )
         with st.form("ingest_folder_form"):
             ups = st.file_uploader("Files from a folder (.txt or .zip)", type=["txt", "zip"],
-                                   accept_multiple_files=True, key="folder_files")
+                                   accept_multiple_files=True, key=uploader_key("folder_files"))
             folder_clicked = st.form_submit_button("Ingest all")
         if folder_clicked:
             if not ups:
@@ -225,7 +245,11 @@ def ingest_section(base_url: str) -> None:
                 bar = st.progress(0.0)
                 rows = ingest_files(base_url, files, lambda i, n, name: bar.progress(i / n, text=f"{name} ({i + 1}/{n})"))
                 bar.empty()
-                render_results(rows)
+                st.session_state["folder_results"] = rows
+                reset_uploaders()  # fresh uploader, so the browse button is back
+                st.rerun()
+        if "folder_results" in st.session_state:
+            render_results(st.session_state["folder_results"])
 
         if os.environ.get("ALLOW_SERVER_FOLDER") == "1":
             with st.form("ingest_server_folder_form"):
@@ -237,7 +261,11 @@ def ingest_section(base_url: str) -> None:
                 except OSError as exc:
                     st.error(f"Can't read that folder: {exc}")
                 else:
-                    render_results(ingest_files(base_url, files)) if files else st.error("No files in that folder.")
+                    if files:
+                        st.session_state["folder_results"] = ingest_files(base_url, files)
+                        st.rerun()
+                    else:
+                        st.error("No files in that folder.")
         else:
             st.caption("Running locally? Set `ALLOW_SERVER_FOLDER=1` to also enable typing a folder path.")
 
@@ -251,6 +279,8 @@ def main() -> None:
 
     st.header("1. Ingest documents")
     ingest_section(base_url)
+    if "file_result" in st.session_state or "folder_results" in st.session_state:
+        st.button("Clear results", on_click=clear_results)
 
     st.header("2. Ask a question")
     with st.form("ask_form"):
