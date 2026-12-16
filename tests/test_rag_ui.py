@@ -23,9 +23,9 @@ def fake_resp(status, body):
 
 def run(body, status=200):
     at = AppTest.from_file("../rag_ui.py", default_timeout=10).run()
-    at.text_area[1].set_value("What is RAG?")
+    at.text_area[-1].set_value("What is RAG?")
     with patch("httpx.post", return_value=fake_resp(status, body)):
-        at.button[1].click().run()
+        at.button[-1].click().run()
     return at
 
 
@@ -53,3 +53,69 @@ def test_ingest_success():
         at.button[0].click().run()
     assert p.call_args.kwargs["json"]["document_id"] == "doc-1"
     assert "1 chunks indexed" in at.success[0].value
+
+
+
+# ---- file / folder ingest helpers ----
+import io
+import sys
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import rag_ui  # noqa: E402
+
+OK = lambda doc, n=2: fake_resp(200, {"document_id": doc, "chunks_indexed": n, "status": "ok"})
+
+
+def test_default_doc_id_strips_folders_and_extension():
+    assert rag_ui.default_doc_id("docs/Q3 notes.txt") == "Q3 notes"
+    assert rag_ui.default_doc_id("C:\\x\\a.b.txt") == "a.b"
+
+
+def test_post_file_sends_multipart_and_optional_doc_id():
+    with patch("httpx.post", return_value=OK("custom")) as p:
+        body, err = rag_ui.post_file("http://api/", "a.txt", b"hi", "custom")
+    assert err is None and body["document_id"] == "custom"
+    assert p.call_args.args[0] == "http://api/ingest/file"
+    assert p.call_args.kwargs["data"] == {"document_id": "custom"}
+    with patch("httpx.post", return_value=OK("a")) as p:
+        rag_ui.post_file("http://api", "a.txt", b"hi")
+    assert p.call_args.kwargs["data"] == {}
+
+
+def test_post_file_reports_api_error():
+    with patch("httpx.post", return_value=fake_resp(400, {"detail": "File is empty"})):
+        body, err = rag_ui.post_file("http://api", "a.txt", b"")
+    assert body is None and "File is empty" in err
+
+
+def test_expand_uploads_unzips_and_skips_junk():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("folder/a.txt", "A")
+        z.writestr("folder/", "")
+        z.writestr("__MACOSX/._a.txt", "x")
+        z.writestr(".hidden", "x")
+    out = rag_ui.expand_uploads([("f.zip", buf.getvalue()), ("b.txt", b"B")])
+    assert [n for n, _ in out] == ["folder/a.txt", "b.txt"]
+
+
+def test_ingest_files_per_file_results_and_non_txt_error():
+    def fake_post(url, files, data, timeout):
+        name = files["file"][0]
+        return fake_resp(400, {"detail": "File is empty"}) if name == "bad.txt" else OK(name[:-4], 3)
+
+    with patch("httpx.post", side_effect=fake_post) as p:
+        rows = rag_ui.ingest_files("http://api", [("a.txt", b"x"), ("bad.txt", b""), ("img.png", b"x")])
+    assert [r["status"] for r in rows] == ["ok", "error", "error"]
+    assert rows[0]["document_id"] == "a" and rows[0]["chunks"] == 3
+    assert "File is empty" in rows[1]["error"] and "Only .txt" in rows[2]["error"]
+    assert p.call_count == 2  # the .png never hits the API
+
+
+def test_server_folder_files(tmp_path):
+    (tmp_path / "b.txt").write_text("B")
+    (tmp_path / "a.txt").write_text("A")
+    (tmp_path / "sub").mkdir()
+    assert [n for n, _ in rag_ui.server_folder_files(str(tmp_path))] == ["a.txt", "b.txt"]
