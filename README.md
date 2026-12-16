@@ -196,7 +196,10 @@ model with a grounding prompt (`GROUNDING_PROMPT_TEMPLATE` in `main.py`): answer
 the context, list the documents used, otherwise reply "I don't know based on the provided documents."
 
 `answer.cited_document_ids` holds only IDs of chunks that were actually retrieved. On a refusal the
-code sets `sources_needed` to `true` and leaves the list empty.
+code sets `sources_needed` to `true` and leaves the list empty. If the model answers but cites
+nothing valid, the code cites the document of the highest-scoring retrieved chunk (the best search
+match, not something the model confirmed). If that score is below `0.25`, it returns the refusal
+instead. So a grounded answer is never returned uncited.
 
 The response gains a `retrieval` object (status, chunk ids with `document_id`, `chunk_index`,
 `score`, embedding tokens/cost). `tokens_used` and `cost_usd` include the question embedding.
