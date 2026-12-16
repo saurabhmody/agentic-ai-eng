@@ -83,6 +83,8 @@ def render_response_summary(data: dict | str) -> None:
             f"confidence: {answer.get('confidence')} | "
             f"sources_needed: {answer.get('sources_needed')}"
         )
+        if answer.get("cited_document_ids"):
+            st.caption("cited: " + ", ".join(answer["cited_document_ids"]))
 
     metric_cols = st.columns(4)
     metric_cols[0].metric("Model", str(data.get("model", "-")))

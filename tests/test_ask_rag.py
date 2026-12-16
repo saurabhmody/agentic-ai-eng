@@ -83,6 +83,20 @@ def test_grounded_answer_prompt_chunks_and_cost(monkeypatch, llm):
     assert "[document_id: doc-1 | chunk 0]" in msgs[1]["content"] and "QUESTION: What is RAG?" in msgs[1]["content"]
 
 
+@pytest.mark.parametrize(
+    "text, claimed, sources_needed, expected",
+    [
+        ("RAG answer.", ["doc-2", "made-up", "doc-2"], False, (["doc-2"], False)),
+        (main.REFUSAL_TEXT, ["doc-1"], False, ([], True)),
+    ],
+)
+def test_finalize_answer(text, claimed, sources_needed, expected):
+    chunks = [main.RetrievedChunk(id=m["id"], document_id=m["metadata"]["document_id"]) for m in MATCHES]
+    raw = main.Answer(answer=text, confidence=0.5, sources_needed=sources_needed, cited_document_ids=claimed)
+    result = main.finalize_answer(raw, chunks)
+    assert (result.cited_document_ids, result.sources_needed) == expected
+
+
 def test_top_k_env(monkeypatch, llm):
     fq = fake_query_factory(MATCHES)
     monkeypatch.setattr(main, "vector_query", fq)
