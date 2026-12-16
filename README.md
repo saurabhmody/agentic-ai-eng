@@ -175,7 +175,10 @@ Invoke-RestMethod "http://127.0.0.1:8000/debug/retrieve?q=What%20is%20RAG&top_k=
 `POST /ask` now does retrieval-augmented generation by default:
 embed the question, fetch the top `RAG_TOP_K` chunks (default 5, max 20), then call the
 model with a grounding prompt (`GROUNDING_PROMPT_TEMPLATE` in `main.py`): answer only from
-the context, cite `[document_id]`, otherwise reply "I don't know based on the provided documents."
+the context, list the documents used, otherwise reply "I don't know based on the provided documents."
+
+`answer.cited_document_ids` holds only IDs of chunks that were actually retrieved. On a refusal the
+code sets `sources_needed` to `true` and leaves the list empty.
 
 The response gains a `retrieval` object (status, chunk ids with `document_id`, `chunk_index`,
 `score`, embedding tokens/cost). `tokens_used` and `cost_usd` include the question embedding.
