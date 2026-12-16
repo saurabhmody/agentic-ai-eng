@@ -97,6 +97,38 @@ def test_finalize_answer(text, claimed, sources_needed, expected):
     assert (result.cited_document_ids, result.sources_needed) == expected
 
 
+@pytest.mark.parametrize("claimed", [[], ["made-up"]])
+def test_uncited_answer_cites_best_chunk(claimed):
+    chunks = [
+        main.RetrievedChunk(id="doc-2#3", document_id="doc-2", score=0.41),
+        main.RetrievedChunk(id="doc-1#0", document_id="doc-1", score=0.66),
+    ]
+    raw = main.Answer(answer="An answer.", confidence=1.0, sources_needed=False, cited_document_ids=claimed)
+    result = main.finalize_answer(raw, chunks)
+    assert (result.answer, result.cited_document_ids, result.sources_needed) == ("An answer.", ["doc-1"], False)
+
+
+def test_uncited_answer_with_weak_evidence_becomes_refusal():
+    chunks = [main.RetrievedChunk(id="doc-1#0", document_id="doc-1", score=0.12)]
+    raw = main.Answer(answer="Paris.", confidence=1.0, sources_needed=False)
+    result = main.finalize_answer(raw, chunks)
+    assert (result.answer, result.confidence, result.sources_needed, result.cited_document_ids) == (
+        main.REFUSAL_TEXT, 0.0, True, [])
+
+
+def test_refusal_without_period_stays_uncited():
+    chunks = [main.RetrievedChunk(id="doc-1#0", document_id="doc-1", score=0.9)]
+    raw = main.Answer(answer=main.REFUSAL_TEXT.rstrip("."), confidence=0.0, sources_needed=False)
+    result = main.finalize_answer(raw, chunks)
+    assert (result.answer, result.sources_needed, result.cited_document_ids) == (main.REFUSAL_TEXT, True, [])
+
+
+def test_ungrounded_answer_is_left_uncited():
+    raw = main.Answer(answer="Hello.", confidence=0.5, sources_needed=True)
+    result = main.finalize_answer(raw, [])
+    assert (result.answer, result.cited_document_ids) == ("Hello.", [])
+
+
 def test_top_k_env(monkeypatch, llm):
     fq = fake_query_factory(MATCHES)
     monkeypatch.setattr(main, "vector_query", fq)
