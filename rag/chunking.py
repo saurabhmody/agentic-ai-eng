@@ -57,6 +57,26 @@ def _field_list_chunk(table: str, body: str) -> str | None:
     return "\n".join(lines)
 
 
+_SCD_RULE_RE = re.compile(r"^Rule\s+(SCD-\w+)\s+(DW\.\w+)\s+SCD Type\s+(\d)\s+attributes:\s*(.*)$", re.DOTALL)
+_RULE_ID_RE = re.compile(r"^Rule\s+([\w-]+)")
+
+
+def _enrich_rule(para: str) -> str:
+    """Make a short rule paragraph self-describing so it embeds close to natural questions."""
+    m = _SCD_RULE_RE.match(para)
+    if m:
+        rule, table, typ, rest = m.groups()
+        meaning = (
+            "history is kept: a change creates a new version (Type 2 history fields)"
+            if typ == "2"
+            else "no history: overwritten in place (Type 1 fields)"
+        )
+        head = f"SCD Type {typ} attributes | {table} | Rule {rule}: {meaning}. "
+        return head + "Fields in " + table + " that are SCD Type " + typ + ": " + para.split("attributes:", 1)[1].strip()
+    m = _RULE_ID_RE.match(para)
+    return para
+
+
 def _split_section(body: str, size: int, overlap: int) -> list[str]:
     """Keep CREATE TABLE blocks whole; pack the other paragraphs up to `size` characters."""
     pieces: list[str] = []
@@ -82,6 +102,12 @@ def _split_section(body: str, size: int, overlap: int) -> list[str]:
         for para in re.split(r"\n\s*\n", seg):
             para = para.strip()
             if not para:
+                continue
+            if para.startswith("Rule "):
+                if current:
+                    pieces.append(current)
+                    current = ""
+                pieces.append(_enrich_rule(para))
                 continue
             if len(para) > size:
                 if current:
