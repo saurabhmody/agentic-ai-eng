@@ -74,7 +74,7 @@ def test_grounded_answer_prompt_chunks_and_cost(monkeypatch, llm):
     body = r.json()
     assert body["retrieval"]["status"] == "grounded"
     assert [(c["document_id"], c["chunk_index"], c["score"]) for c in body["retrieval"]["chunks"]] == [("doc-1", 0, 0.83), ("doc-2", 3, 0.61)]
-    assert body["retrieval"]["top_k"] == 5
+    assert body["retrieval"]["top_k"] == 8
     assert body["tokens_used"] == 150 + 7  # chat + embedding
     chat_cost = main.compute_cost_usd("gpt-4o-mini", 100, 50)
     assert body["cost_usd"] == pytest.approx(chat_cost + 7 / 1000 * 0.00002, abs=1e-6)

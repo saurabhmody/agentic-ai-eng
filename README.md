@@ -180,7 +180,7 @@ Errors: `400` not a `.txt` name, empty file, binary data or not UTF-8 (a BOM is 
 
 Embeds `q`, searches the vector store and returns the top chunks (rank, cosine `score`,
 `document_id`, `chunk_index`, `source`, `text`). It never calls the chat model and does not
-touch `/ask`. Optional `top_k` (default 5, max 20). Empty `q` gives 400.
+touch `/ask`. Optional `top_k` (default 8, max 20). Empty `q` gives 400.
 
 PowerShell:
 
@@ -191,7 +191,7 @@ Invoke-RestMethod "http://127.0.0.1:8000/debug/retrieve?q=What%20is%20RAG&top_k=
 ## RAG-Grounded `/ask`
 
 `POST /ask` now does retrieval-augmented generation by default:
-embed the question, fetch the top `RAG_TOP_K` chunks (default 5, max 20), then call the
+embed the question, fetch the top `RAG_TOP_K` chunks (default 8, max 20), then call the
 model with a grounding prompt (`GROUNDING_PROMPT_TEMPLATE` in `main.py`): answer only from
 the context, list the documents used, otherwise reply "I don't know based on the provided documents."
 
