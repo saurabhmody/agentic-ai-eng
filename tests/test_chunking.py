@@ -48,3 +48,9 @@ def test_partial_answers_never_report_high_confidence():
     assert main.finalize_answer(mixed, [chunk]).confidence <= 0.3
     partial = main.Answer(answer="Some fields", confidence=0.95, sources_needed=True, cited_document_ids=["d"])
     assert main.finalize_answer(partial, [chunk]).confidence == main.PARTIAL_CONFIDENCE_CAP
+
+
+def test_scd_rules_are_self_describing_chunks():
+    doc = DOC + "\nRule SCD-C1 DW.DIM_CUSTOMER SCD Type 2 attributes: LAST_NAME, CITY_NAME. A change creates a new version.\n"
+    c = next(x for x in split_text(doc) if "SCD-C1" in x)
+    assert "SCD Type 2 attributes | DW.DIM_CUSTOMER" in c and "history" in c and "LAST_NAME" in c
